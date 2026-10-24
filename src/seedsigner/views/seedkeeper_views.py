@@ -121,6 +121,130 @@ def _wrap_capname(name: str) -> str:
     return "\n".join(lines)
 
 
+def _pin_length_problem(pin: str):
+    """What is wrong with this PIN's length, phrased for the screen, or None."""
+    size = len(pin.encode("utf-8"))
+    if size < seedkeeper.PIN_MIN_LENGTH:
+        return _("PIN too short.\n\nA PIN needs at least {lo} characters.").format(
+            lo=seedkeeper.PIN_MIN_LENGTH)
+    if size > seedkeeper.PIN_MAX_LENGTH:
+        return _("PIN too long.\n\nA PIN can have at most {hi} characters.").format(
+            hi=seedkeeper.PIN_MAX_LENGTH)
+    return None
+
+
+def _try_again(view, title: str, text: str) -> bool:
+    """A PIN problem the user can fix: say what it was. False if they backed out."""
+    ret = view.run_screen(
+        WarningScreen,
+        title=title,
+        status_headline=None,
+        text=text,
+        show_back_button=True,
+        button_data=[ButtonOption(_("Try again"))],
+    )
+    return ret != RET_CODE__BACK_BUTTON
+
+
+def _ask_new_pin(view, title: str):
+    """
+    Ask for a new PIN and its confirmation until they are valid and match.
+
+    A typo here used to end the whole flow on the main menu, card untouched,
+    to be started again from the top. Nothing has been sent to the card yet, so
+    there is nothing to lose by asking again. Returns the PIN, or None on Back.
+    """
+    from seedsigner.gui.screens.seedkeeper_screens import SeedKeeperPinEntryScreen
+
+    while True:
+        pin = view.run_screen(SeedKeeperPinEntryScreen, prompt=_("New PIN"))
+        if pin == RET_CODE__BACK_BUTTON:
+            return None
+        problem = _pin_length_problem(pin)
+        if problem:
+            if not _try_again(view, title, problem):
+                return None
+            continue
+
+        again = view.run_screen(SeedKeeperPinEntryScreen, prompt=_("Confirm PIN"))
+        if again == RET_CODE__BACK_BUTTON:
+            return None
+        if again != pin:
+            if not _try_again(view, title, _("The two PINs did not match.")):
+                return None
+            continue
+        return pin
+
+
+def _unlock(view, connector, title: str) -> bool:
+    """
+    Ask for the card's PIN until it is accepted. False if the user backed out.
+
+    A wrong PIN says how many tries the card has left and asks again. A PIN of
+    the wrong length is refused here, before it reaches the card. Only a card
+    that is now wiped or locked ends the flow: verify_pin raises a plain
+    SeedKeeperError for those, which the caller reports.
+    """
+    from seedsigner.gui.screens.seedkeeper_screens import SeedKeeperPinEntryScreen
+
+    while True:
+        pin = view.run_screen(SeedKeeperPinEntryScreen)
+        if pin == RET_CODE__BACK_BUTTON:
+            return False
+        problem = _pin_length_problem(pin)
+        if problem is None:
+            loading = LoadingScreenThread(text=_("Unlocking..."))
+            loading.start()
+            try:
+                seedkeeper.verify_pin(connector, pin)
+                return True
+            except seedkeeper.WrongPinError as exc:
+                problem = str(exc)
+            finally:
+                loading.stop()
+        if not _try_again(view, title, problem):
+            return False
+
+
+_SET_THIS_PIN = ButtonOption("Set this PIN")
+
+
+def _set_up_card(view, connector, title: str):
+    """
+    Give a new applet its PIN: ask twice, warn, set it. Returns the PIN, or None on Back.
+
+    Asks twice and compares, because there is no way back from a typo: the PUK
+    that would normally rescue a card with a forgotten PIN is set to random bytes
+    and discarded, which is what the reference tool does deliberately.
+    """
+    pin = _ask_new_pin(view, title)
+    if pin is None:
+        return None
+
+    ret = view.run_screen(
+        DireWarningScreen,
+        title=title,
+        status_headline=_("No recovery!"),
+        # Kept to four lines because DireWarningScreen's headline leaves
+        # only 93px of body: at the 17px font that is four lines, and a
+        # fifth renders underneath the button where it cannot be read.
+        text=_("{tries} wrong PIN entries locks the card for good.\nThe "
+               "only way back erases it.").format(tries=seedkeeper.PIN_TRIES),
+        show_back_button=True,
+        button_data=[_SET_THIS_PIN],
+    )
+    if ret == RET_CODE__BACK_BUTTON:
+        return None
+
+    loading = LoadingScreenThread(text=_("Setting up..."))
+    loading.start()
+    try:
+        seedkeeper.initialize(connector, pin)
+    finally:
+        loading.stop()
+    return pin
+
+
 class SmartcardMenuView(View):
     """Top of the smartcard tree, reached from the Tools menu."""
 
@@ -155,18 +279,13 @@ class InitializeCardView(View):
     A new applet has no PIN, and until it does every command that matters refuses
     to run - which is the wall you hit after installing one. pysatochip reports
     that as "not initialized" and offers nothing further, so this is the missing
-    step rather than a nicety.
-
-    Asks twice and compares, because there is no way back from a typo: the PUK
-    that would normally rescue a card with a forgotten PIN is set to random bytes
-    and discarded, which is what the reference tool does deliberately.
+    step rather than a nicety. Saving a seed to a card offers the same setup
+    (_set_up_card) when the card has no PIN yet.
     """
 
-    PROCEED = ButtonOption("Set this PIN")
+    PROCEED = _SET_THIS_PIN
 
     def run(self):
-        from seedsigner.gui.screens.seedkeeper_screens import SeedKeeperPinEntryScreen
-
         if not _wait_for_card(self):
             return Destination(BackStackView)
 
@@ -185,47 +304,8 @@ class InitializeCardView(View):
                       "which erases the card.")
                 )
 
-            pin = self.run_screen(SeedKeeperPinEntryScreen, prompt=_("New PIN"))
-            if pin == RET_CODE__BACK_BUTTON:
+            if _set_up_card(self, connector, _("Set up new card")) is None:
                 return Destination(BackStackView)
-            if not pin:
-                return self._warn(_("No PIN entered."))
-            if not seedkeeper.PIN_MIN_LENGTH <= len(pin.encode("utf-8")) <= seedkeeper.PIN_MAX_LENGTH:
-                return self._warn(
-                    _("A PIN must be {lo} to {hi} characters.\n\nNothing was "
-                      "changed.").format(lo=seedkeeper.PIN_MIN_LENGTH,
-                                         hi=seedkeeper.PIN_MAX_LENGTH)
-                )
-
-            again = self.run_screen(SeedKeeperPinEntryScreen, prompt=_("Confirm PIN"))
-            if again == RET_CODE__BACK_BUTTON:
-                return Destination(BackStackView)
-            if again != pin:
-                return self._warn(
-                    _("The two PINs did not match.\n\nNothing was changed.")
-                )
-
-            ret = self.run_screen(
-                DireWarningScreen,
-                title=_("Set up new card"),
-                status_headline=_("No recovery!"),
-                # Kept to four lines because DireWarningScreen's headline leaves
-                # only 93px of body: at the 17px font that is four lines, and a
-                # fifth renders underneath the button where it cannot be read.
-                text=_("{tries} wrong PIN entries locks the card for good.\nThe "
-                       "only way back erases it.").format(tries=seedkeeper.PIN_TRIES),
-                show_back_button=True,
-                button_data=[self.PROCEED],
-            )
-            if ret == RET_CODE__BACK_BUTTON:
-                return Destination(BackStackView)
-
-            loading = LoadingScreenThread(text=_("Setting up..."))
-            loading.start()
-            try:
-                seedkeeper.initialize(connector, pin)
-            finally:
-                loading.stop()
 
         except seedkeeper.SeedKeeperError as exc:
             return self._warn(str(exc))
@@ -267,8 +347,6 @@ class SeedKeeperSelectView(View):
     """
 
     def run(self):
-        from seedsigner.gui.screens.seedkeeper_screens import SeedKeeperPinEntryScreen
-
         if not _wait_for_card(self):
             return Destination(BackStackView)
 
@@ -290,16 +368,12 @@ class SeedKeeperSelectView(View):
                       "first.")
                 )
 
-            pin = self.run_screen(SeedKeeperPinEntryScreen)
-            if pin == RET_CODE__BACK_BUTTON:
+            if not _unlock(self, connector, _("SeedKeeper")):
                 return Destination(BackStackView)
-            if not pin:
-                return self._warn(_("No PIN entered."))
 
-            loading = LoadingScreenThread(text=_("Unlocking..."))
+            loading = LoadingScreenThread(text=_("Reading card..."))
             loading.start()
             try:
-                seedkeeper.verify_pin(connector, pin)
                 secrets = seedkeeper.list_importable(connector)
             finally:
                 loading.stop()
@@ -748,6 +822,7 @@ class ExportSeedToCardView(View):
     """
 
     SAVE_ANYWAY = ButtonOption("Save another copy")
+    SET_UP = ButtonOption("Set up card")
     WORDS_ONLY = ButtonOption("Words only")
     WITH_PASSPHRASE = ButtonOption("Words + passphrase")
 
@@ -758,7 +833,6 @@ class ExportSeedToCardView(View):
 
     def run(self):
         from seedsigner.gui.screens import seed_screens
-        from seedsigner.gui.screens.seedkeeper_screens import SeedKeeperPinEntryScreen
         from seedsigner.models.settings_definition import SettingsConstants
 
         # What goes on the card: the loaded seed, or the same words without the
@@ -807,21 +881,36 @@ class ExportSeedToCardView(View):
                 loading.stop()
 
             if not seedkeeper.is_initialized(connector):
-                return self._warn(
-                    _("Card not set up yet.\n\nUse Smartcard > Set up new card "
-                      "first.")
+                # A new card: set it up here and carry on, rather than send the
+                # user to the Smartcard menu and back through every step so far.
+                ret = self.run_screen(
+                    WarningScreen,
+                    title=_("Save to card"),
+                    status_headline=_("New card"),
+                    text=_("It has no PIN yet.\n\nSet one now, then save the "
+                           "seed."),
+                    show_back_button=True,
+                    button_data=[self.SET_UP],
                 )
+                if ret == RET_CODE__BACK_BUTTON:
+                    return Destination(BackStackView)
+                pin = _set_up_card(self, connector, _("Save to card"))
+                if pin is None:
+                    return Destination(BackStackView)
+                # card_setup only remembers the PIN; log in on the card.
+                loading = LoadingScreenThread(text=_("Unlocking..."))
+                loading.start()
+                try:
+                    seedkeeper.verify_pin(connector, pin)
+                finally:
+                    loading.stop()
 
-            pin = self.run_screen(SeedKeeperPinEntryScreen)
-            if pin == RET_CODE__BACK_BUTTON:
+            elif not _unlock(self, connector, _("Save to card")):
                 return Destination(BackStackView)
-            if not pin:
-                return self._warn(_("No PIN entered."))
 
-            loading = LoadingScreenThread(text=_("Unlocking..."))
+            loading = LoadingScreenThread(text=_("Reading card..."))
             loading.start()
             try:
-                seedkeeper.verify_pin(connector, pin)
                 secret_dic, fingerprint_expected, described = \
                     seedkeeper.build_seed_secret(
                         connector,

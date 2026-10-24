@@ -79,6 +79,10 @@ class SeedKeeperError(Exception):
     """Anything the user needs to be told about, already phrased for the screen."""
 
 
+class WrongPinError(SeedKeeperError):
+    """The card refused the PIN but has tries left: worth asking again."""
+
+
 #: What to catch around a call into pygp or pysatochip.
 #:
 #: pygp reports card errors with a bare `raise BaseException(...)`, which is not a
@@ -961,15 +965,15 @@ def verify_pin(connector, pin: str) -> None:
             raise SeedKeeperError(f"PIN rejected:\n{exc}") from exc
 
     if left is None or left < 0:               # pysatochip reports -1 for unknown
-        raise SeedKeeperError("Incorrect PIN!")
+        raise WrongPinError("Incorrect PIN!")
     if left > 0:
         if left > PIN_TRIES:                       # set up elsewhere with more
-            raise SeedKeeperError(f"Incorrect PIN!\n\n{left} attempts left")
+            raise WrongPinError(f"Incorrect PIN!\n\n{left} attempts left")
         # Five lines is all a 240x240 warning screen shows above its button.
         msg = f"Incorrect PIN!\n\n{left}/{PIN_TRIES} attempts left"
         if left == 1:
             msg += ".\nNext wrong PIN wipes the card."
-        raise SeedKeeperError(msg)
+        raise WrongPinError(msg)
 
     if wipe_locked_card(connector):
         raise SeedKeeperError(

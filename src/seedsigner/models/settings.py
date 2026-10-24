@@ -17,6 +17,34 @@ class InvalidSettingsQRData(Exception):
     pass
 
 
+def wait_for_microsd(timeout: float = 5.0) -> bool:
+    """
+    Wait until mdev has mounted the boot card, so its settings.json can be read.
+
+    The app and mdev start side by side at boot (S02seedsigner, S10mdev), and
+    the card is only mounted once the kernel has finished probing it. Read the
+    settings before that and the device starts on defaults; worse, the mount
+    then arrives as an "inserted" event, which writes those defaults over the
+    card's settings.json. The device booted from this card, so it is there:
+    waiting is a fraction of a second, and the timeout only matters when the
+    card was pulled straight after power-on.
+    """
+    import time
+    from seedsigner.hardware.microsd import MicroSD
+
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with open("/proc/mounts") as mounts:
+                if any(line.split()[1:2] == [MicroSD.MOUNT_POINT] for line in mounts):
+                    return True
+        except OSError:
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
 
 class Settings(Singleton):
     HOSTNAME = platform.uname()[1]
@@ -33,10 +61,13 @@ class Settings(Singleton):
 
             settings._data = SettingsDefinition.get_defaults()
 
+            if Settings.HOSTNAME == Settings.SEEDSIGNER_OS:
+                wait_for_microsd()
+
             # Read persistent settings file, if it exists
+            settings._synced_with_microsd = False
             if os.path.exists(Settings.SETTINGS_FILENAME):
-                with open(Settings.SETTINGS_FILENAME) as settings_file:
-                    settings.update(json.load(settings_file))
+                settings._load_file()
 
             # Setup multilanguage support
             path = os.path.join(
@@ -125,7 +156,13 @@ class Settings(Singleton):
 
     def __str__(self):
         return json.dumps(self._data, indent=4)
-    
+
+
+    def _load_file(self):
+        with open(Settings.SETTINGS_FILENAME) as settings_file:
+            self.update(json.load(settings_file))
+        self._synced_with_microsd = True
+
 
     def save(self):
         from seedsigner.hardware.microsd import MicroSD
@@ -136,6 +173,7 @@ class Settings(Singleton):
                 # without this, recent settings changes could be missing after the microsd card was removed
                 settings_file.flush()
                 os.fsync(settings_file.fileno())
+            self._synced_with_microsd = True
 
 
     def update(self, new_settings: dict):
@@ -296,6 +334,12 @@ class Settings(Singleton):
                 # - Load settings from SD?
                 # if Settings file exists (meaning persistent settings was previously enabled), write out current settings to disk
                 if os.path.exists(Settings.SETTINGS_FILENAME):
+                    if not getattr(Settings.get_instance(), "_synced_with_microsd", False):
+                        # The card mounted after the settings were read (see
+                        # wait_for_microsd): its settings have never been applied,
+                        # so load them rather than overwrite them with defaults.
+                        Settings.get_instance()._load_file()
+                        return
                     # enable persistent settings first, then save
                     Settings.get_instance()._data[SettingsConstants.SETTING__PERSISTENT_SETTINGS] = SettingsConstants.OPTION__ENABLED
                     Settings.get_instance().save()
