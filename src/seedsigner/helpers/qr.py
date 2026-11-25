@@ -2,12 +2,15 @@ import qrcode
 from qrcode.image.styledpil import StyledPilImage
 from qrcode.image.styles.moduledrawers import CircleModuleDrawer, GappedSquareModuleDrawer
 from PIL import Image, ImageDraw
+import shutil
 import subprocess
 
 class QR:
     STYLE__DEFAULT = 1
     STYLE__ROUNDED = 2
     STYLE__GRID = 3
+
+    _has_qrencode = None  # Custos: looked up once (see qrimage_io)
 
     def __init__(self) -> None:
         return
@@ -96,12 +99,21 @@ class QR:
         else:
             border_str = "3"
 
-        cmd = f"""qrencode -m {border_str} -s 3 -l L --foreground=000000 --background={background_color} -t PNG -o "/tmp/qrcode.png" "{str(data)}" """
-        rv = subprocess.call(cmd, shell=True)
+        background_color = background_color.lstrip("#")
+
+        # Custos: the OS image has no qrencode binary, so don't spawn a shell for it on every
+        # frame; and the fallback must get the background colour, or the QR brightness
+        # buttons (UP/DOWN on the QR screen) change nothing.
+        rv = 1
+        if QR._has_qrencode is None:
+            QR._has_qrencode = shutil.which("qrencode") is not None
+        if QR._has_qrencode:
+            cmd = f"""qrencode -m {border_str} -s 3 -l L --foreground=000000 --background={background_color} -t PNG -o "/tmp/qrcode.png" "{str(data)}" """
+            rv = subprocess.call(cmd, shell=True)
 
         # if qrencode fails, fall back to only encoder
         if rv != 0:
-            return self.qrimage(data,width,height,border)
+            return self.qrimage(data, width, height, border, background_color="#" + background_color)
         img = Image.open("/tmp/qrcode.png").resize((width,height), Image.Resampling.NEAREST).convert("RGBA")
 
         return img

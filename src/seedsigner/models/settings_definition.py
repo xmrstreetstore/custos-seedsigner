@@ -628,7 +628,7 @@ class SettingsDefinition:
                       type=SettingsConstants.TYPE__MULTISELECT,
                       visibility=SettingsConstants.VISIBILITY__ADVANCED,
                       selection_options=SettingsConstants.ALL_SCRIPT_TYPES,
-                      default_value=[SettingsConstants.NATIVE_SEGWIT, SettingsConstants.NESTED_SEGWIT, SettingsConstants.TAPROOT]),
+                      default_value=[SettingsConstants.NATIVE_SEGWIT]),  # Custos: nested segwit / taproot are opt-in (Advanced settings)
 
         SettingsEntry(category=SettingsConstants.CATEGORY__FEATURES,
                       attr_name=SettingsConstants.SETTING__XPUB_QR_FORMAT,
@@ -637,8 +637,8 @@ class SettingsDefinition:
                       type=SettingsConstants.TYPE__MULTISELECT,
                       selection_options=SettingsConstants.ALL_XPUB_QR_FORMATS,
                       default_value=[
+                            # Custos: animated only by default; static is opt-in (Advanced settings)
                             SettingsConstants.XPUB_QR_FORMAT__UR_CRYPTO_ACCOUNT,
-                            SettingsConstants.XPUB_QR_FORMAT__STATIC,
                       ]),
 
         SettingsEntry(category=SettingsConstants.CATEGORY__FEATURES,
@@ -662,7 +662,7 @@ class SettingsDefinition:
                       type=SettingsConstants.TYPE__SELECT_1,
                       visibility=SettingsConstants.VISIBILITY__ADVANCED,
                       selection_options=SettingsConstants.ALL_CAMERA_ROTATIONS,
-                      default_value=SettingsConstants.CAMERA_ROTATION__180),
+                      default_value=SettingsConstants.CAMERA_ROTATION__0),  # Custos: 0 (stock SeedSigner: 180)
 
         SettingsEntry(category=SettingsConstants.CATEGORY__FEATURES,
                       attr_name=SettingsConstants.SETTING__COMPACT_SEEDQR,

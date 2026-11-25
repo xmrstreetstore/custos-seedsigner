@@ -21,6 +21,10 @@ class TestToolsFlows(FlowTest):
         controller.storage.set_pending_seed(seed)
         controller.storage.finalize_pending_seed()
 
+        # Custos enables only native segwit by default (which skips the script type menu);
+        # turn all three on so this flow still goes through it.
+        self.settings.set_value(SettingsConstants.SETTING__SCRIPT_TYPES, [SettingsConstants.NATIVE_SEGWIT, SettingsConstants.NESTED_SEGWIT, SettingsConstants.TAPROOT])
+
         self.run_sequence([
             FlowStep(MainMenuView, button_data_selection=MainMenuView.TOOLS),
             FlowStep(tools_views.ToolsMenuView, button_data_selection=tools_views.ToolsMenuView.ADDRESS_EXPLORER),

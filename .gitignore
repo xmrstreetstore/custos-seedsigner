@@ -10,3 +10,8 @@ src/seedsigner/models/settings_definition.json
 
 *.po
 *.mo
+
+# Custos: camera dice scanning is out for now (withdrawn in d42afed8); keep stray drafts out of the tree
+src/seedsigner/helpers/dice_reader.py
+src/seedsigner/gui/screens/dice_scan_screens.py
+src/seedsigner/views/dice_scan_views.py

@@ -144,9 +144,10 @@ class TestSettingsQRParser(SettingsQRBase):
         assert self.settings.get_value(SettingsConstants.SETTING__COMPACT_SEEDQR) == SettingsConstants.OPTION__ENABLED
         assert self.settings.get_value(SettingsConstants.SETTING__DIRE_WARNINGS) == SettingsConstants.OPTION__ENABLED
 
+        # Custos: the default is animated only (static is opt-in)
         xpub_qr_formats = self.settings.get_value(SettingsConstants.SETTING__XPUB_QR_FORMAT)
         assert SettingsConstants.XPUB_QR_FORMAT__UR_CRYPTO_ACCOUNT in xpub_qr_formats
-        assert SettingsConstants.XPUB_QR_FORMAT__STATIC in xpub_qr_formats
+        assert SettingsConstants.XPUB_QR_FORMAT__STATIC not in xpub_qr_formats
         assert SettingsConstants.XPUB_QR_FORMAT__SPECTER_LEGACY not in xpub_qr_formats
     
 
